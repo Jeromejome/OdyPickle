@@ -11,6 +11,7 @@
     <script src="config.js" defer></script>
     <script src="session.js" defer></script>
     <script src="app.js" defer></script>
+    <script src="tournament.js" defer></script>
   </head>
   <body class="choosing-mode">
     <div class="app-shell">
@@ -23,9 +24,13 @@
           <a href="#history" data-view="history">Game History</a>
           <a href="#members" data-view="members">Members</a>
           <a href="#payments" data-view="payments">Payments</a>
+          <a href="#tournaments" data-view="tournaments">Tournaments</a>
         </nav>
         <div class="topbar-meta">
           <span class="save-indicator" id="save-indicator"><span class="save-dot"></span> Saved on this device</span>
+          <button class="link-button refresh-button" id="refresh-data" type="button" title="Get the latest from the cloud">
+            <span class="refresh-icon" aria-hidden="true">↻</span> Refresh
+          </button>
           <span class="topbar-divider" aria-hidden="true"></span>
           <span class="date-label" id="today-label"></span>
           <span class="topbar-divider" aria-hidden="true" id="owner-divider" hidden></span>
@@ -368,6 +373,28 @@
           </section>
         </section>
 
+        <section id="tournaments-view" class="view" aria-label="Tournaments" hidden>
+          <div class="view-toolbar">
+            <div id="tournament-tabs" class="filter-chips tournament-tabs" role="tablist" aria-label="Tournaments"></div>
+            <button id="tournament-new" class="button button-primary" type="button"><span class="button-symbol" aria-hidden="true">＋</span> New tournament</button>
+            <p id="tournament-new-block" class="tournament-new-block" hidden></p>
+          </div>
+          <div id="tournament-empty" class="panel empty-state tournament-empty" hidden>
+            <div class="tournament-empty-icon" aria-hidden="true">🏆</div>
+            <h3>No tournaments yet.</h3>
+            <p>Pick a category — singles, doubles or mixed — add the entries, and we’ll draw the bracket.</p>
+          </div>
+          <div id="tournament-detail"></div>
+          <section id="tournament-history" class="panel tournament-panel tournament-history" aria-labelledby="tournament-history-title" hidden>
+            <div class="tournament-section-head">
+              <h3 id="tournament-history-title">Tournament logs <span class="roster-count" id="tournament-history-count"></span></h3>
+              <p>Every finished tournament. Open one to see its games and full log.</p>
+            </div>
+            <p id="tournament-history-status" class="tournament-history-status" aria-live="polite"></p>
+            <ul id="tournament-history-list" class="tournament-history-list"></ul>
+          </section>
+        </section>
+
         <footer class="page-footer">
           <span>GOOD GAMES. GOOD PEOPLE.</span>
           <span>ODYZPICKLE <span class="footer-ball" aria-hidden="true">●</span></span>
@@ -396,6 +423,18 @@
             <button id="running-continue" class="button button-primary" type="button">Continue →</button>
           </div>
         </div>
+        <div id="running-tournament" class="running-session" hidden>
+          <div class="running-copy">
+            <p class="eyebrow"><span class="live-dot" aria-hidden="true"></span> TOURNAMENT IN PROGRESS</p>
+            <strong id="running-tournament-title">Tournament</strong>
+            <span id="running-tournament-detail"></span>
+          </div>
+          <div class="running-actions">
+            <button id="running-tournament-delete" class="link-button" type="button">Delete tournament</button>
+            <button id="running-tournament-finish" class="link-button" type="button" hidden>Finish tournament</button>
+            <button id="running-tournament-continue" class="button button-primary" type="button">Continue →</button>
+          </div>
+        </div>
         <div class="mode-cards">
           <button class="mode-card" type="button" id="choose-open-play" disabled>
             <span class="mode-icon" aria-hidden="true">⤨</span>
@@ -403,10 +442,11 @@
             <span>Drop-in games. Players rotate onto open courts as games finish.</span>
             <small id="open-play-hint">Loading your club…</small>
           </button>
-          <button class="mode-card" type="button" disabled aria-describedby="tournament-soon">
+          <button class="mode-card" type="button" id="choose-tournament">
             <span class="mode-icon" aria-hidden="true">🏆</span>
-            <strong>Tournament <span class="soon-tag" id="tournament-soon">Coming soon</span></strong>
-            <span>Brackets and pools with a champion at the end.</span>
+            <strong>Tournament</strong>
+            <span>Singles, doubles or mixed. Knockout bracket or round robin, with a champion at the end.</span>
+            <small id="tournament-hint"></small>
           </button>
         </div>
         <div class="mode-links">
@@ -561,5 +601,80 @@
       </form>
     </dialog>
     <datalist id="court-options"></datalist>
-  </body>
+
+    <dialog id="tournament-dialog" class="club-dialog" aria-labelledby="tournament-dialog-title">
+      <form id="tournament-form" class="dialog-body" novalidate>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">TOURNAMENT</p>
+            <h2 id="tournament-dialog-title">New tournament</h2>
+          </div>
+          <button class="dialog-close" type="button" data-tournament-close aria-label="Close">×</button>
+        </div>
+
+        <div class="field">
+          <span class="field-label" id="tournament-category-label">Category</span>
+          <div class="category-grid" role="radiogroup" aria-labelledby="tournament-category-label">
+            <button class="category-option" type="button" role="radio" data-category="singles-women"><strong>Women’s Singles</strong><small>1 v 1</small></button>
+            <button class="category-option" type="button" role="radio" data-category="singles-men"><strong>Men’s Singles</strong><small>1 v 1</small></button>
+            <button class="category-option" type="button" role="radio" data-category="doubles-men"><strong>Men’s Doubles</strong><small>2 v 2</small></button>
+            <button class="category-option" type="button" role="radio" data-category="doubles-women"><strong>Women’s Doubles</strong><small>2 v 2</small></button>
+            <button class="category-option" type="button" role="radio" data-category="doubles-mixed"><strong>Mixed Doubles</strong><small>1 man + 1 woman per team</small></button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="field-label" id="tournament-format-label">Format</span>
+          <div class="format-toggle format-toggle-3" role="group" aria-labelledby="tournament-format-label">
+            <button class="format-option" type="button" data-tournament-format="knockout" aria-pressed="true">Knockout <small>lose once, you’re out</small></button>
+            <button class="format-option" type="button" data-tournament-format="pools" aria-pressed="false">Round robin per court <small>each court plays its own</small></button>
+            <button class="format-option" type="button" data-tournament-format="roundrobin" aria-pressed="false">Round robin <small>everyone plays everyone</small></button>
+          </div>
+        </div>
+
+        <label class="field">
+          <span class="field-label">Tournament name</span>
+          <input id="tournament-name" class="field-input" type="text" maxlength="60" autocomplete="off" placeholder="e.g. December Club Cup">
+        </label>
+
+        <div class="field-row">
+          <div class="field">
+            <label class="field-label" for="tournament-courts">Courts</label>
+            <div class="stepper">
+              <button type="button" class="stepper-button" data-tcourt-step="-1" aria-label="One fewer court">−</button>
+              <input id="tournament-courts" class="field-input stepper-input" type="number" min="1" max="20" value="2" inputmode="numeric">
+              <button type="button" class="stepper-button" data-tcourt-step="1" aria-label="One more court">＋</button>
+            </div>
+          </div>
+          <label class="field">
+            <span class="field-label">Date</span>
+            <input id="tournament-date" class="field-input" type="date">
+          </label>
+        </div>
+        <p id="tournament-court-names" class="pick-hint"></p>
+
+        <div class="field" id="tournament-advance-field">
+          <label class="field-label" for="tournament-advance">Advance to playoff <small class="optional">top teams from each court</small></label>
+          <div class="stepper advance-stepper">
+            <button type="button" class="stepper-button" data-advance-dialog-step="-1" aria-label="Fewer advance">−</button>
+            <input id="tournament-advance" class="field-input stepper-input" type="number" min="1" max="4" value="2" inputmode="numeric">
+            <button type="button" class="stepper-button" data-advance-dialog-step="1" aria-label="More advance">＋</button>
+          </div>
+          <p id="tournament-advance-hint" class="pick-hint"></p>
+        </div>
+
+        <label class="field">
+          <span class="field-label">Venue <small class="optional">optional</small></span>
+          <input id="tournament-venue" class="field-input" type="text" maxlength="80" autocomplete="off" placeholder="e.g. Sunset Sports Center">
+        </label>
+
+        <p id="tournament-feedback" class="form-feedback" aria-live="polite"></p>
+
+        <div class="dialog-footer">
+          <button class="link-button" type="button" data-tournament-close>Cancel</button>
+          <button class="button button-primary" type="submit">Create tournament →</button>
+        </div>
+      </form>
+    </dialog>
+    <datalist id="tournament-player-options"></datalist>  </body>
 </html>

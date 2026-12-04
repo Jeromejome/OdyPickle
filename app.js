@@ -7,6 +7,7 @@ const elements = {
   signOut: document.querySelector("#sign-out"),
   today: document.querySelector("#today-label"),
   saveIndicator: document.querySelector("#save-indicator"),
+  refreshData: document.querySelector("#refresh-data"),
   storageNotice: document.querySelector("#storage-notice"),
   navLinks: document.querySelectorAll("[data-view]"),
   pageTitle: document.querySelector("#page-title"),
@@ -21,6 +22,7 @@ const elements = {
   datePresets: document.querySelectorAll("[data-date-preset]"),
   membersView: document.querySelector("#members-view"),
   paymentsView: document.querySelector("#payments-view"),
+  tournamentsView: document.querySelector("#tournaments-view"),
   payFrom: document.querySelector("#pay-from"),
   payTo: document.querySelector("#pay-to"),
   payPresets: document.querySelectorAll("[data-pay-preset]"),
@@ -235,6 +237,10 @@ async function pushRemote() {
     pendingEvents.splice(0, batch.length);
     setSyncStatus("synced");
     if (batch.length) loadLog();
+    // Tournament changes just reached the cloud log: show them in the tournament's log.
+    if (batch.some((event) => String(event.kind).startsWith("tournament")) && typeof loadTournamentLog === "function") {
+      loadTournamentLog();
+    }
   } catch (error) {
     console.error("Supabase save failed:", error);
     setSyncStatus("error");
@@ -283,6 +289,36 @@ async function pullRemote() {
   }
 }
 
+// Refresh: get the club's latest records from the cloud (changes made on another phone or
+// computer, or in Supabase). Changes from this page are saved first, so nothing is lost.
+async function refreshFromCloud() {
+  if (!db || !club || refreshing) return;
+  refreshing = true;
+  elements.refreshData.disabled = true;
+  elements.refreshData.classList.add("is-busy");
+  try {
+    if (remoteReady && (pendingEvents.length || pushing || syncStatus === "error")) {
+      await pushRemote();
+      while (pushing) await new Promise((resolve) => setTimeout(resolve, 150));
+      if (syncStatus === "error") {
+        // Pulling now would throw away changes that never reached the cloud.
+        storageNotice = "Couldn’t save this page’s changes, so nothing was refreshed. Check your connection and try again.";
+        render();
+        return;
+      }
+    }
+    storageNotice = "";
+    await pullRemote();
+    if (typeof loadTournamentLog === "function") loadTournamentLog();
+    if (!elements.modePicker.hidden) showModePicker();
+  } finally {
+    refreshing = false;
+    elements.refreshData.disabled = false;
+    elements.refreshData.classList.remove("is-busy");
+  }
+}
+let refreshing = false;
+
 // Blocks edits for clubs whose subscription has lapsed.
 function canEdit() {
   if (!readOnly) return true;
@@ -295,6 +331,7 @@ async function boot() {
   const user = await window.Ody.requireUser();
   if (!user) return;
   elements.signOut.addEventListener("click", () => window.Ody.signOut());
+  elements.refreshData.addEventListener("click", refreshFromCloud);
 
   try {
     await db.rpc("claim_memberships");
@@ -395,10 +432,11 @@ function showModePicker() {
       hasFee(session) ? `${feeText(session)} · ${formatMoney(paymentSummary().total)} paid of ${formatMoney(sessionCollection(session, attendance))}` : ""
     ].filter(Boolean).join(" · ");
   }
-  // Only one open play at a time: a new one can't start until the running one is finished.
-  elements.chooseOpenPlay.disabled = Boolean(session) || readOnly;
-  elements.chooseOpenPlay.classList.toggle("is-locked", Boolean(session));
-  elements.openPlayHint.textContent = session ? "Finish the open play in progress to start a new one." : "";
+  // One at a time: a new open play waits for the running open play or tournament to finish.
+  const blocked = openPlayBlock();
+  elements.chooseOpenPlay.disabled = Boolean(blocked) || readOnly;
+  elements.chooseOpenPlay.classList.toggle("is-locked", Boolean(blocked));
+  elements.openPlayHint.textContent = blocked;
   const games = playedMatches();
   const days = new Set(games.map((game) => game.day).filter(Boolean));
   elements.modeHistoryHint.textContent = games.length
@@ -406,6 +444,7 @@ function showModePicker() {
     : "No games yet";
   const memberCount = state.players.filter(isMember).length;
   const guestCount = state.players.length - memberCount;
+  if (typeof tournamentPickerHint === "function") tournamentPickerHint();
   elements.modeMembersHint.textContent = `${memberCount} ${memberCount === 1 ? "member" : "members"}${guestCount ? ` · ${guestCount} ${guestCount === 1 ? "guest" : "guests"}` : ""}`;
   // Opened from "Change" further down the dashboard: scroll up so the top bar shows above the choices.
   window.scrollTo(0, 0);
@@ -642,8 +681,27 @@ function lastSession() {
 
 // New open play, or — while one is running — "Update open play" for that session (date locked,
 // so it can't turn into a second open play).
+// The club runs one thing at a time: an open play or a tournament. A tournament counts from when
+// it's created until it's finished or deleted.
+function activeTournament() {
+  const open = (Array.isArray(state.tournaments) ? state.tournaments : []).filter((item) => item.status !== "done");
+  return open.find((item) => item.status === "live") || open[0] || null;
+}
+
+// Why a new open play can't start ("" when it can).
+function openPlayBlock() {
+  if (state.session) return "Finish the open play in progress to start a new one.";
+  const tournament = activeTournament();
+  return tournament ? `Finish or delete the tournament “${tournament.name}” first.` : "";
+}
+
 function openSessionDialog() {
   const session = state.session;
+  // A running open play can still be changed; a new one has to wait.
+  if (!session && openPlayBlock()) {
+    showModePicker();
+    return;
+  }
   const previous = lastSession();
   const today = window.Ody.todayIso();
   elements.sessionTitle.textContent = session ? "Update open play" : "Set up today’s courts";
@@ -749,6 +807,8 @@ function render() {
   if (currentView === "history") renderGameHistory();
   if (currentView === "members") renderMembers();
   if (currentView === "payments") renderPayments();
+  // tournament.js loads after this file; the very first render can run before it.
+  if (currentView === "tournaments" && typeof renderTournaments === "function") renderTournaments();
   if (session) {
     const schedule = formatSchedule(session);
     elements.sessionSummary.innerHTML = [
@@ -793,11 +853,21 @@ function renderMatch(match, courtName, courtRound = 1) {
       : match.bracket === "Custom" ? "Picked by hand"
         : `${match.bracket} bracket`;
   const editable = !readOnly && !match.winner;
+  // Each player's wins–losses in this open play (doubles + singles).
+  const form = sessionForm();
+  const standing = (player) => {
+    const entry = form.get(player.id);
+    if (!entry || !entry.games) return `<span class="team-player-record none" title="No games yet">0–0</span>`;
+    const wins = (entry.games + entry.net) / 2;
+    const losses = entry.games - wins;
+    return `<span class="team-player-record" title="${wins} won, ${losses} lost today"><b>${wins}</b>–${losses}</span>`;
+  };
   const teamMarkup = (team, code) => {
     const playerMarkup = team.map((player) => `
       <div class="team-player">
         <span class="player-avatar">${escapeHtml(initials(player.name))}</span>
         <span class="team-player-name">${escapeHtml(player.name)}</span>
+        ${standing(player)}
       </div>`).join("");
     return `<div class="match-team${winnerTeam === code ? " is-winner" : ""}">
       <div class="team-players">${playerMarkup}</div>
@@ -958,7 +1028,7 @@ function renderOpenCourt(court, round) {
 
 // ---------------------------------------------------------------- standings
 
-// "roster" keeps the order players were added; "doubles"/"singles" rank by that record.
+// "roster" ranks by combined wins (doubles + singles); "doubles"/"singles" rank by that record.
 let rosterSort = "roster";
 
 // Wins and losses per player, split by game type, counted from every recorded result.
@@ -1005,10 +1075,13 @@ function renderPlayers() {
   elements.rosterCount.textContent = players.length;
   elements.rosterEmpty.hidden = players.length > 0;
   const stats = playerStandings(sessionRounds());
-  if (rosterSort !== "roster") {
-    players.sort((a, b) => compareRecords(stats.get(a.id)[rosterSort], stats.get(b.id)[rosterSort])
-      || a.name.localeCompare(b.name));
-  }
+  // Default order ranks by combined record (doubles + singles); a header click ranks by that format.
+  const combined = (record) => ({
+    wins: record.doubles.wins + record.singles.wins,
+    losses: record.doubles.losses + record.singles.losses
+  });
+  const sortRecord = (id) => (rosterSort === "roster" ? combined(stats.get(id)) : stats.get(id)[rosterSort]);
+  players.sort((a, b) => compareRecords(sortRecord(a.id), sortRecord(b.id)) || a.name.localeCompare(b.name));
   const presentCount = players.filter(isTimedIn).length;
   elements.presenceCount.textContent = players.length ? `${presentCount} of ${players.length} timed in` : "";
   elements.presenceAll.forEach((button) => {
@@ -1022,7 +1095,8 @@ function renderPlayers() {
   });
   elements.playerList.innerHTML = players.map((player, index) => {
     const record = stats.get(player.id);
-    const ranked = rosterSort !== "roster" && record[rosterSort].wins + record[rosterSort].losses > 0;
+    const sorted = rosterSort === "roster" ? combined(record) : record[rosterSort];
+    const ranked = sorted.wins + sorted.losses > 0;
     const present = isTimedIn(player);
     const stamp = present ? player.timeIn : player.timeOut;
     const option = (status, label) => `<button class="presence-opt presence-${status}${(status === "in") === present ? " selected" : ""}" type="button"
@@ -1142,7 +1216,8 @@ const VIEWS = {
   board: { title: "Club dashboard", subtitle: "Get your crew together. We’ll take care of the matchups." },
   history: { title: "Game history", subtitle: "Every open play day, court by court." },
   members: { title: "Members", subtitle: "Your club’s registered members. Open play walk-ins are listed under Guests." },
-  payments: { title: "Payments", subtitle: "Who paid, how they paid, and who still owes — across every open play." }
+  payments: { title: "Payments", subtitle: "Who paid, how they paid, and who still owes — across every open play." },
+  tournaments: { title: "Tournaments", subtitle: "Singles, doubles and mixed brackets — play it out to a champion." }
 };
 let currentView = "board";
 
@@ -1236,6 +1311,7 @@ function showView(view) {
   elements.historyView.hidden = currentView !== "history";
   elements.membersView.hidden = currentView !== "members";
   elements.paymentsView.hidden = currentView !== "payments";
+  elements.tournamentsView.hidden = currentView !== "tournaments";
   elements.navLinks.forEach((link) => {
     if (link.dataset.view === currentView) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -1940,15 +2016,44 @@ function shuffled(items) {
   return result;
 }
 
-// Splits 2 players (singles) or 4 players (doubles) into two sides.
+// Each player's form in this open play: games played, wins minus losses, and how their last game went.
+function sessionForm() {
+  const form = new Map();
+  const entry = (player) => {
+    if (!form.has(player.id)) form.set(player.id, { games: 0, net: 0, last: null });
+    return form.get(player.id);
+  };
+  for (const round of sessionRounds()) {
+    for (const match of round.matches) {
+      if (match.winner !== "A" && match.winner !== "B") continue;
+      const winners = match.winner === "A" ? match.teamA : match.teamB;
+      const losers = match.winner === "A" ? match.teamB : match.teamA;
+      winners.forEach((player) => { const e = entry(player); e.games += 1; e.net += 1; e.last = "win"; });
+      losers.forEach((player) => { const e = entry(player); e.games += 1; e.net -= 1; e.last = "loss"; });
+    }
+  }
+  return form;
+}
+
+// Splits 2 players (singles) or 4 players (doubles) into two sides. Doubles teams are balanced:
+// the strongest player today partners the weakest (1st + 4th vs 2nd + 3rd); equal players are random.
 function makeMatch(players, bracket) {
-  const shuffledPlayers = shuffled(players);
-  const teamSize = shuffledPlayers.length / 2;
+  const form = sessionForm();
+  const net = (player) => (form.get(player.id) ? form.get(player.id).net : 0);
+  const ordered = shuffled(players);
+  const teamSize = ordered.length / 2;
+  let teamA = ordered.slice(0, teamSize);
+  let teamB = ordered.slice(teamSize, teamSize * 2);
+  if (teamSize === 2) {
+    const [first, second, third, fourth] = [...ordered].sort((a, b) => net(b) - net(a));
+    teamA = [first, fourth];
+    teamB = [second, third];
+  }
   return {
     id: makeId(),
     format: teamSize === 1 ? "singles" : "doubles",
-    teamA: shuffledPlayers.slice(0, teamSize),
-    teamB: shuffledPlayers.slice(teamSize, teamSize * 2),
+    teamA,
+    teamB,
     winner: null,
     bracket
   };
@@ -2496,16 +2601,34 @@ function addCourtToRound(courtName) {
   const court = courtName || (freeCourt ? freeCourt.name : `Court ${number}`);
   const size = matchSize(courtFormat(court));
   const rosterIds = new Set(state.players.map((player) => player.id));
-  // Players who haven't played yet this round go first; those who just finished a match come after.
+  // Fair turns: fewest games this open play first, then those who haven't played this round,
+  // then random among equals.
   const playedThisRound = new Set(round.matches.flatMap((match) => [...match.teamA, ...match.teamB]).map((player) => player.id));
   const presentIds = timedInIds();
-  const candidates = round.byes.filter((player) => rosterIds.has(player.id) && presentIds.has(player.id));
-  const waiting = [
-    ...shuffled(candidates.filter((player) => !playedThisRound.has(player.id))),
-    ...shuffled(candidates.filter((player) => playedThisRound.has(player.id)))
-  ];
+  const form = sessionForm();
+  const games = (player) => (form.get(player.id) ? form.get(player.id).games : 0);
+  const last = (player) => (form.get(player.id) ? form.get(player.id).last : null);
+  const waiting = shuffled(round.byes.filter((player) => rosterIds.has(player.id) && presentIds.has(player.id)))
+    .sort((a, b) => games(a) - games(b)
+      || Number(playedThisRound.has(a.id)) - Number(playedThisRound.has(b.id)));
   if (waiting.length < size) return null;
-  const match = makeMatch(waiting.splice(0, size), "Mixed");
+
+  // Winners play winners, losers play losers: the player first in line picks the group, and the
+  // court fills from players with the same last result who are at most one game ahead of them.
+  // If that group is short, the next players in line fill the court.
+  const anchor = waiting[0];
+  const maxGames = games(anchor) + 1;
+  const sameGroup = waiting.filter((player) => player !== anchor && last(player) === last(anchor) && games(player) <= maxGames);
+  const picked = [anchor, ...sameGroup.slice(0, size - 1)];
+  for (const player of waiting) {
+    if (picked.length >= size) break;
+    if (!picked.includes(player)) picked.push(player);
+  }
+  waiting.splice(0, waiting.length, ...waiting.filter((player) => !picked.includes(player)));
+  const lasts = new Set(picked.map(last));
+  const bracket = lasts.size === 1 && lasts.has("win") ? "Winners"
+    : lasts.size === 1 && lasts.has("loss") ? "Challengers" : "Mixed";
+  const match = makeMatch(picked, bracket);
   match.court = court;
   round.matches.push(match);
   round.byes = waiting;
@@ -3530,7 +3653,8 @@ elements.sessionForm.addEventListener("submit", (event) => {
   const memberFee = typedFee(elements.sessionFeeMember);
   const guestFee = typedFee(elements.sessionFeeGuest);
   const badFee = (fee) => !Number.isFinite(fee) || fee < 0;
-  const problem = !venue ? "Enter the venue name."
+  const blocked = state.session ? "" : openPlayBlock();
+  const problem = blocked ? blocked : !venue ? "Enter the venue name."
     : badFee(memberFee) ? "Member fee must be 0 or more (leave it empty for free)."
       : badFee(guestFee) ? "Non-member fee must be 0 or more (leave it empty for free)."
         : !startTime || !endTime ? "Set the start and end time."
