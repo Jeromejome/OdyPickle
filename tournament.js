@@ -1017,7 +1017,7 @@ let tournamentSaves = { status: "idle", ids: new Set() };
 
 async function loadTournamentSaves() {
   if (!db || !club) return;
-  const { data, error } = await db.from("club_tournaments").select("tournament_id")
+  const { data, error } = await db.from("pickle_club_tournaments").select("tournament_id")
     .eq("club_id", club.id).eq("status", "done").is("removed_at", null);
   if (error) {
     const missing = error.code === "PGRST205" || error.code === "42P01";
@@ -1072,7 +1072,7 @@ async function loadTournamentLog() {
     return;
   }
   const { data, error } = await db
-    .from("club_events")
+    .from("pickle_club_events")
     .select("id, created_at, actor_email, kind, summary")
     .eq("club_id", club.id)
     .like("kind", "tournament%")
@@ -1848,3 +1848,145 @@ tournamentEls.detail.addEventListener("click", (event) => {
   }
   render();
 });
+
+// ---------------------------------------------------------------- Game History · Tournaments tab
+
+// Each finished tournament (within the Game History dates): medals, a standings table with points,
+// and every game with its score. Returns how many tournaments are shown (for the tab's count).
+function renderTournamentHistoryTab() {
+  const els = {
+    summary: document.querySelector("#history-t-summary"),
+    list: document.querySelector("#history-t-list"),
+    empty: document.querySelector("#history-t-empty")
+  };
+  if (!els.list) return 0;
+  const when = (item) => item.finishedAt || item.createdAt || "";
+  const all = tournamentList().filter((item) => item.status === "done");
+  const shown = all.filter((item) => inHistoryRange(item.date || (item.finishedAt || "").slice(0, 10)))
+    .sort((a, b) => when(b).localeCompare(when(a)));
+  const played = (item) => item.matches.filter((match) => match.winner && !match.bye);
+  const totalGames = shown.reduce((sum, item) => sum + played(item).length, 0);
+  const rangeLabel = historyRangeLabel();
+
+  els.summary.textContent = shown.length
+    ? `${shown.length} ${shown.length === 1 ? "tournament" : "tournaments"} · ${totalGames} ${totalGames === 1 ? "game" : "games"}${rangeLabel ? ` · ${rangeLabel}` : ""}`
+    : "";
+  els.empty.hidden = shown.length > 0;
+  els.empty.textContent = all.length && rangeLabel
+    ? `No tournaments ${historyRange.from === historyRange.to ? "on" : "for"} ${rangeLabel}. Try another date, or All dates.`
+    : "No finished tournaments yet. A tournament shows up here once it’s finished.";
+  els.list.innerHTML = shown.map((item) => tournamentHistoryCard(item, played(item))).join("");
+  return shown.length;
+}
+
+// Standings from a tournament's played games: medal winners first (gold, silver, bronze), then most
+// wins, best win rate and point difference. Points count only games with scores entered.
+function tournamentStandingRows(tournament, games) {
+  const medals = tournamentMedals(tournament) || tournament.medals || {};
+  const place = new Map([[medals.gold, 0], [medals.silver, 1], [medals.bronze, 2]].filter(([id]) => id));
+  const table = new Map(tournament.entries.map((entry) => [entry.id, { id: entry.id, name: entryName(tournament, entry.id), wins: 0, losses: 0, pf: 0, pa: 0, scored: false }]));
+  games.forEach((match) => {
+    const win = table.get(winnerId(match));
+    const lose = table.get(loserId(match));
+    if (win) win.wins += 1;
+    if (lose) lose.losses += 1;
+    if (Number.isInteger(match.scoreA) && Number.isInteger(match.scoreB)) {
+      [[table.get(match.a), match.scoreA, match.scoreB], [table.get(match.b), match.scoreB, match.scoreA]].forEach(([row, own, other]) => {
+        if (!row) return;
+        row.pf += own;
+        row.pa += other;
+        row.scored = true;
+      });
+    }
+  });
+  const rate = (row) => (row.wins + row.losses ? row.wins / (row.wins + row.losses) : -1);
+  return [...table.values()].sort((a, b) => {
+    const pa = place.has(a.id) ? place.get(a.id) : 9;
+    const pb = place.has(b.id) ? place.get(b.id) : 9;
+    return pa - pb || b.wins - a.wins || rate(b) - rate(a) || (b.pf - b.pa) - (a.pf - a.pa) || a.name.localeCompare(b.name);
+  });
+}
+
+function tournamentHistoryCard(tournament, games) {
+  const medals = tournamentMedals(tournament) || tournament.medals || {};
+  const place = new Map([[medals.gold, 0], [medals.silver, 1], [medals.bronze, 2]].filter(([id]) => id));
+  const medalInfo = [["🥇", "Gold"], ["🥈", "Silver"], ["🥉", "Bronze"]];
+
+  const rows = tournamentStandingRows(tournament, games);
+  const anyScores = rows.some((row) => row.scored);
+  const standings = `<article class="court-history standings-card">
+    <header class="court-history-head">
+      <span class="history-court">STANDINGS</span>
+      <span class="court-history-count">${escapeHtml(entryNoun(tournament, rows.length))}</span>
+    </header>
+    <div class="standings-line standings-head" aria-hidden="true">
+      <span>#</span><span>${isDoublesCategory(tournament) ? "TEAM" : "PLAYER"}</span><span class="standings-num">W–L</span><span class="standings-num">${anyScores ? "PTS +/−" : "WIN %"}</span><span class="standings-num">GAMES</span>
+    </div>
+    <ol class="standings-list" aria-label="Tournament standings">${rows.map((row, index) => {
+      const medal = place.has(row.id) ? medalInfo[place.get(row.id)] : null;
+      const diff = row.pf - row.pa;
+      const rateText = row.wins + row.losses ? `${Math.round((row.wins / (row.wins + row.losses)) * 100)}%` : "—";
+      return `<li class="standings-line${medal ? ` top medal-${medal[1].toLowerCase()}` : ""}">
+        <span class="standings-rank">${index + 1}</span>
+        <span class="standings-name">${medal ? `<span class="medal" aria-hidden="true">${medal[0]}</span>` : ""}<span class="standings-player">${escapeHtml(row.name)}</span>${medal ? `<span class="medal-tag">${medal[1]}</span>` : ""}</span>
+        <span class="standings-num"><b>${row.wins}</b>–${row.losses}</span>
+        <span class="standings-num">${anyScores ? (row.scored ? `${diff > 0 ? "+" : ""}${diff}` : "—") : rateText}</span>
+        <span class="standings-num">${row.wins + row.losses}</span>
+      </li>`;
+    }).join("")}</ol>
+  </article>`;
+
+  // Every game in play order, with its score.
+  const ordered = [...games].sort(playOrder);
+  const gameRows = ordered.map((match) => {
+    const nameA = entryName(tournament, match.a) || "TBD";
+    const nameB = entryName(tournament, match.b) || "TBD";
+    const hasScore = Number.isInteger(match.scoreA) && Number.isInteger(match.scoreB);
+    const side = (name, won) => `<span class="${won ? "t-game-winner" : "t-game-loser"}">${won ? "🏆 " : ""}${escapeHtml(name)}</span>`;
+    const meta = [match.court, match.playedAt ? formatLogTime(match.playedAt) : ""].filter(Boolean).map(escapeHtml).join(" · ");
+    return `<li class="t-game-row">
+      <span class="t-game-stage">${escapeHtml(matchLabel(tournament, match))}${meta ? ` <span class="t-game-meta">· ${meta}</span>` : ""}</span>
+      <span class="t-game-result">
+        ${side(nameA, match.winner === "A")}
+        <span class="t-game-score">${hasScore ? `${match.scoreA}–${match.scoreB}` : "def."}</span>
+        ${side(nameB, match.winner === "B")}
+      </span>
+    </li>`;
+  }).join("");
+  const gamesCard = `<article class="court-history t-games-card">
+    <header class="court-history-head">
+      <span class="history-court">GAMES</span>
+      <span class="court-history-count">${games.length} ${games.length === 1 ? "game" : "games"}</span>
+    </header>
+    <ol class="court-history-list">${gameRows}</ol>
+  </article>`;
+
+  const podium = [medals.gold, medals.silver, medals.bronze].map((id, index) => (id
+    ? `<span class="t-podium-item medal-${medalInfo[index][1].toLowerCase()}"><span aria-hidden="true">${medalInfo[index][0]}</span> <span class="medal-tag">${medalInfo[index][1]}</span> ${escapeHtml(entryName(tournament, id))}</span>`
+    : "")).join("");
+  const meta = [tournament.date ? formatSessionDate(tournament.date) : "", tournament.venue, categoryOf(tournament).label, formatLabel(tournament)]
+    .filter(Boolean).map(escapeHtml).join(" · ");
+  const courts = courtsOf(tournament).length;
+  // Winners posters (poster.js): Top 3 and full results, like an open play's.
+  const posterKey = `t:${tournament.id}`;
+  posterBlocks.set(posterKey, { type: "tournament", tournament, games });
+  return `<article class="panel history-day">
+    <header class="history-day-head">
+      <div>
+        <p class="eyebrow">TOURNAMENT</p>
+        <h2>${escapeHtml(tournament.name)}</h2>
+        <p class="history-block-detail">${meta}${tournament.finishedAt ? ` · finished ${escapeHtml(formatClock(tournament.finishedAt))}` : ""}</p>
+      </div>
+      <div class="history-day-stats">
+        <span><b>${games.length}</b> ${games.length === 1 ? "game" : "games"}</span>
+        <span><b>${tournament.entries.length}</b> ${isDoublesCategory(tournament) ? (tournament.entries.length === 1 ? "team" : "teams") : (tournament.entries.length === 1 ? "player" : "players")}</span>
+        <span><b>${courts}</b> ${courts === 1 ? "court" : "courts"}</span>
+      </div>
+    </header>
+    <div class="t-podium-row">
+      ${podium ? `<div class="t-podium">${podium}</div>` : "<span></span>"}
+      <button class="button button-dark poster-button" type="button" data-poster="${escapeHtml(posterKey)}">🏆 Tournament poster</button>
+    </div>
+    <div class="history-list t-history-list">${standings}${gamesCard}</div>
+  </article>`;
+}

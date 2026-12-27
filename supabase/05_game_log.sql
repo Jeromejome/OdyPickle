@@ -4,9 +4,9 @@
 -- Each event stores a human-readable summary plus a snapshot of the whole board right
 -- after it happened, so a club can look back through its games and restore any point.
 
-create table if not exists public.club_events (
+create table if not exists public.pickle_club_events (
   id bigint generated always as identity primary key,
-  club_id uuid not null references public.clubs (id) on delete cascade,
+  club_id uuid not null references public.pickle_clubs (id) on delete cascade,
   created_at timestamptz not null default now(),
   actor_id uuid references auth.users (id) on delete set null,
   actor_email text,
@@ -15,10 +15,10 @@ create table if not exists public.club_events (
   details jsonb not null default '{}'::jsonb,
   snapshot jsonb not null
 );
-create index if not exists club_events_club_time_idx on public.club_events (club_id, created_at desc, id desc);
+create index if not exists pickle_club_events_club_time_idx on public.pickle_club_events (club_id, created_at desc, id desc);
 
 -- Who and when are always set by the database, never trusted from the browser.
-create or replace function public.stamp_club_event()
+create or replace function public.pickle_stamp_club_event()
 returns trigger language plpgsql security definer set search_path = '' as $$
 begin
   new.created_at = now();
@@ -28,22 +28,22 @@ begin
 end;
 $$;
 
-drop trigger if exists club_events_stamp on public.club_events;
-create trigger club_events_stamp before insert on public.club_events
-  for each row execute function public.stamp_club_event();
+drop trigger if exists club_events_stamp on public.pickle_club_events;
+create trigger club_events_stamp before insert on public.pickle_club_events
+  for each row execute function public.pickle_stamp_club_event();
 
 -- Saves the board and its log entries together: either both are stored or neither is.
 -- Runs with the caller's permissions, so the row-level security below still applies.
-create or replace function public.save_club_state(target uuid, new_data jsonb, events jsonb default '[]'::jsonb)
+create or replace function public.pickle_save_club_state(target uuid, new_data jsonb, events jsonb default '[]'::jsonb)
 returns timestamptz language plpgsql security invoker set search_path = '' as $$
 declare
   saved_at timestamptz;
 begin
-  insert into public.club_state (club_id, data) values (target, new_data)
+  insert into public.pickle_club_state (club_id, data) values (target, new_data)
   on conflict (club_id) do update set data = excluded.data
   returning updated_at into saved_at;
 
-  insert into public.club_events (club_id, kind, summary, details, snapshot)
+  insert into public.pickle_club_events (club_id, kind, summary, details, snapshot)
   select target,
          event ->> 'kind',
          left(event ->> 'summary', 500),
@@ -55,21 +55,21 @@ begin
 end;
 $$;
 
-revoke all on public.club_events from anon;
-revoke execute on function public.save_club_state(uuid, jsonb, jsonb) from public, anon;
-grant execute on function public.save_club_state(uuid, jsonb, jsonb) to authenticated;
+revoke all on public.pickle_club_events from anon;
+revoke execute on function public.pickle_save_club_state(uuid, jsonb, jsonb) from public, anon;
+grant execute on function public.pickle_save_club_state(uuid, jsonb, jsonb) to authenticated;
 
-alter table public.club_events enable row level security;
+alter table public.pickle_club_events enable row level security;
 
 -- Read: the club's own members, and owners.
-drop policy if exists "events read" on public.club_events;
-create policy "events read" on public.club_events
-  for select to authenticated using (public.is_platform_admin() or public.is_club_member(club_id));
+drop policy if exists "events read" on public.pickle_club_events;
+create policy "events read" on public.pickle_club_events
+  for select to authenticated using (public.pickle_is_platform_admin() or public.pickle_is_club_member(club_id));
 
 -- Add: members while the club has access, and owners. No update/delete policy → the log can't be rewritten.
-drop policy if exists "events insert" on public.club_events;
-create policy "events insert" on public.club_events
+drop policy if exists "events insert" on public.pickle_club_events;
+create policy "events insert" on public.pickle_club_events
   for insert to authenticated with check (
-    public.is_platform_admin()
-    or (public.is_club_member(club_id) and public.club_has_access(club_id))
+    public.pickle_is_platform_admin()
+    or (public.pickle_is_club_member(club_id) and public.pickle_club_has_access(club_id))
   );

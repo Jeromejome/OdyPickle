@@ -46,7 +46,7 @@ async function requireOwner(authorization) {
   if (!token) throw new ApiError(401, "Sign in first.");
   const user = await supabase("/auth/v1/user", { key: settings().publishableKey, token });
   if (!user.ok || !user.data?.id) throw new ApiError(401, "Your session has expired. Sign in again.");
-  const owner = await supabase(`/rest/v1/platform_admins?select=user_id&user_id=eq.${encodeURIComponent(user.data.id)}`);
+  const owner = await supabase(`/rest/v1/pickle_platform_admins?select=user_id&user_id=eq.${encodeURIComponent(user.data.id)}`);
   if (!owner.ok || !owner.data.length) throw new ApiError(403, "Only OdyZPickle owners can manage club logins.");
   return user.data;
 }
@@ -74,13 +74,13 @@ async function setClubLogin(authorization, payload) {
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new ApiError(400, "Enter a valid email address.");
   if (password.length < 6) throw new ApiError(400, "Password must be at least 6 characters.");
 
-  const club = await supabase(`/rest/v1/clubs?select=id,name&id=eq.${clubId}`);
+  const club = await supabase(`/rest/v1/pickle_clubs?select=id,name&id=eq.${clubId}`);
   if (!club.ok || !club.data.length) throw new ApiError(404, "That club no longer exists.");
 
   let created = false;
   let user = await findUserByEmail(email);
   if (user) {
-    const owner = await supabase(`/rest/v1/platform_admins?select=user_id&user_id=eq.${user.id}`);
+    const owner = await supabase(`/rest/v1/pickle_platform_admins?select=user_id&user_id=eq.${user.id}`);
     if (owner.ok && owner.data.length) throw new ApiError(400, "That email is an owner account. Use a different email for the club.");
     const updated = await supabase(`/auth/v1/admin/users/${user.id}`, {
       method: "PUT",
@@ -97,7 +97,7 @@ async function setClubLogin(authorization, payload) {
     created = true;
   }
 
-  const member = await supabase("/rest/v1/club_members?on_conflict=club_id,email", {
+  const member = await supabase("/rest/v1/pickle_club_members?on_conflict=club_id,email", {
     method: "POST",
     headers: { Prefer: "resolution=merge-duplicates,return=representation" },
     body: { club_id: clubId, email, user_id: user.id }

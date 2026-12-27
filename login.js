@@ -58,10 +58,10 @@ function safeNext() {
 async function routeSignedIn(user) {
   showFeedback("Signing you in…");
   try {
-    await db.rpc("claim_memberships");
+    await db.rpc("pickle_claim_memberships");
     const [{ data: isAdmin, error: adminError }, { data: memberships, error: memberError }] = await Promise.all([
-      db.rpc("is_platform_admin"),
-      db.from("club_members").select("club_id").eq("user_id", user.id)
+      db.rpc("pickle_is_platform_admin"),
+      db.from("pickle_club_members").select("club_id").eq("user_id", user.id)
     ]);
     if (adminError) throw adminError;
     if (memberError) throw memberError;

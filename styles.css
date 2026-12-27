@@ -297,6 +297,9 @@ h1 { margin: 0; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.15; letter-s
 .slot-list { display: grid; gap: 7px; }
 .pick-versus { text-align: center; }
 .slot-wrap { position: relative; }
+select.slot-input { cursor: pointer; }
+select.slot-input.slot-empty { color: #8a948c; }
+select.slot-input option { color: var(--ink); }
 .suggest-list { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; right: 0; max-height: 220px; margin: 0; padding: 4px; overflow-y: auto; list-style: none; border: 1px solid #e1e6dd; border-radius: 9px; background: #fff; box-shadow: 0 12px 28px rgba(27, 43, 37, .14); }
 .suggest-item { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; color: #3f4c43; font-size: 12px; cursor: pointer; }
 .suggest-item b { color: #2f5224; font-weight: 800; }
@@ -341,8 +344,51 @@ h1 { margin: 0; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.15; letter-s
 .standings-num { text-align: center; white-space: nowrap; }
 .standings-num b { color: #2f5224; }
 .medal { font-size: 12px; }
+.standings-player { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.medal-tag { flex: none; padding: 1px 6px; border-radius: 999px; font-size: 8px; font-weight: 800; letter-spacing: .6px; text-transform: uppercase; }
+.medal-gold .medal-tag { background: #fff3cc; color: #8a6a00; }
+.medal-silver .medal-tag { background: #eef0f3; color: #5b6470; }
+.medal-bronze .medal-tag { background: #f8e6d8; color: #8d4f2c; }
 .history-block { margin-top: 16px; padding-top: 14px; border-top: 1px solid #eef0ec; }
 .history-block-head { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: space-between; align-items: baseline; }
+/* Game History tabs: Open Play | Tournaments */
+.history-tabs { display: inline-flex; gap: 4px; margin-bottom: 14px; padding: 4px; border-radius: 12px; background: #e9ede5; }
+.history-tab { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 18px; border: 0; border-radius: 9px; background: none; color: #4d5a50; font-size: 14px; font-weight: 700; }
+.history-tab:hover:not(.selected) { color: var(--ink); }
+.history-tab.selected { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(27, 43, 37, .12); }
+.history-tab-count { min-width: 22px; padding: 1px 7px; border-radius: 999px; background: #dfe7d8; color: #3f6631; font-size: 11px; text-align: center; }
+.history-tab-count:empty { display: none; }
+.history-tab.selected .history-tab-count { background: #f1f8e9; }
+/* Tournament cards in Game History */
+.t-history-list { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); }
+@media (max-width: 900px) { .t-history-list { grid-template-columns: 1fr; } }
+.t-podium-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 4px 0 12px; }
+.t-podium { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; font-weight: 700; }
+.t-podium-item { display: inline-flex; align-items: center; gap: 6px; }
+.t-game-row { display: grid; gap: 3px; padding: 8px 0; }
+.court-history-list .t-game-row + .t-game-row { border-top: 1px dashed #edf0ea; }
+.t-game-stage { color: #5d7d93; font-size: 10px; font-weight: 700; }
+.t-game-meta { color: #8a948c; font-weight: 500; }
+.t-game-result { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 10px; font-size: 12px; }
+.t-game-result > span:first-child { text-align: right; }
+.t-game-winner { overflow: hidden; color: #2f5224; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; }
+.t-game-loser { overflow: hidden; color: #5d6861; text-overflow: ellipsis; white-space: nowrap; }
+.t-game-score { min-width: 54px; padding: 2px 8px; border-radius: 6px; background: #f1f4ee; color: var(--ink); font-size: 12px; font-weight: 800; text-align: center; }
+.history-block-side { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 14px; }
+.poster-button { min-height: 34px; padding: 0 14px; font-size: 12px; }
+.poster-dialog { width: min(640px, calc(100% - 32px)); }
+.poster-frame { max-height: min(62vh, 760px); overflow-y: auto; border: 1px solid #e3e7e0; border-radius: 10px; background: #f5f6f2; }
+.poster-image { display: block; width: 100%; height: auto; }
+.poster-note { color: #5d6861; font-size: 11px; }
+/* Poster picker: two labelled groups (Results | Medalists), side by side; stacked on narrow screens. */
+.poster-kinds { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; }
+@media (max-width: 520px) { .poster-kinds { grid-template-columns: 1fr; } }
+.poster-group { display: grid; gap: 6px; min-width: 0; }
+.poster-group-label { color: #5d6861; font-size: 10px; font-weight: 800; letter-spacing: 1.2px; text-transform: uppercase; }
+.poster-seg { display: flex; gap: 4px; padding: 4px; border-radius: 10px; background: #f1f4ee; }
+.poster-kind { flex: 1 0 auto; min-height: 38px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: #4d5a50; font-size: 13px; font-weight: 700; white-space: nowrap; }
+.poster-kind:hover:not(.selected) { color: var(--ink); }
+.poster-kind.selected { background: #fff; color: #2f4a26; box-shadow: 0 1px 3px rgba(27, 43, 37, .12); }
 .history-block-time { margin: 0; font-size: 15px; letter-spacing: -.3px; }
 .history-block-detail { margin: 2px 0 0; color: #2b3630; font-size: 11px; }
 .history-block-count { color: #5a8140; font-size: 11px; font-weight: 700; }
@@ -989,4 +1035,62 @@ textarea.field-input { resize: vertical; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
   .live-dot { animation: none; }
+}
+
+/* ---------------------------------------------------------------- sidebar (tablets and wider)
+   From 700px up the main app's top bar becomes a fixed sidebar on the left, with larger,
+   easier-to-tap links. Phones keep the top bar. */
+.nav-icon, .sidebar-hide, .sidebar-show { display: none; }
+@media (min-width: 700px) {
+  :root { --sidebar-w: 236px; }
+  .app-shell:has(.sidebar) { padding-left: var(--sidebar-w); }
+  .topbar.sidebar {
+    position: fixed; top: 0; bottom: 0; left: 0; z-index: 30;
+    width: var(--sidebar-w); height: auto; min-height: 0;
+    flex-direction: column; flex-wrap: nowrap; align-items: stretch; justify-content: flex-start; gap: 30px;
+    padding: 28px 16px 20px;
+    overflow-y: auto;
+    background: #fff;
+    border-bottom: 0;
+    border-right: 1px solid #eceee9;
+  }
+  .sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .sidebar .brand { padding: 0 0 0 12px; }
+  .sidebar-hide, .sidebar-show { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 10px; background: none; color: #5d6861; }
+  .sidebar-hide:hover, .sidebar-show:hover { background: #f1f4ee; color: var(--ink); }
+  .sidebar-hide svg, .sidebar-show svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .topbar.sidebar { transition: transform .2s ease; }
+  /* Hidden: the sidebar slides away, the page takes the full width, and a menu button brings it back. */
+  .sidebar-show { visibility: hidden; position: fixed; top: 16px; left: 16px; z-index: 31; border: 1px solid #e1e6dd; background: #fff; box-shadow: 0 4px 14px rgba(27, 43, 37, .08); }
+  body.sidebar-hidden .sidebar-show { visibility: visible; }
+  body.sidebar-hidden .topbar.sidebar { transform: translateX(-100%); visibility: hidden; transition: transform .2s ease, visibility 0s .2s; }
+  body.sidebar-hidden .app-shell:has(.sidebar) { padding-left: 0; padding-top: 36px; }
+  body.sidebar-hidden:has(.sidebar) .mode-picker { left: 0; }
+  .sidebar .wordmark { font-size: 27px; }
+  .sidebar .topnav { order: 0; flex-direction: column; gap: 4px; width: auto; margin: 0; overflow: visible; }
+  .sidebar .topnav a { display: flex; align-items: center; gap: 13px; min-height: 48px; padding: 11px 14px; border-radius: 11px; font-size: 16px; }
+  .sidebar .nav-icon { display: block; flex: none; width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .sidebar .topbar-meta { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 2px; margin-top: auto; padding-top: 14px; border-top: 1px solid #eceee9; color: #2b3630; font-size: 14px; }
+  .sidebar .topbar-meta > * { min-height: 42px; margin: 0; padding: 10px 14px; }
+  .sidebar .topbar-divider { display: none; }
+  .sidebar .save-indicator { display: flex; }
+  .sidebar .date-label { min-width: 0; text-align: left; color: #5d6861; }
+  .sidebar .link-button { display: flex; align-items: center; gap: 8px; border-radius: 9px; font-size: 14px; text-align: left; }
+  .sidebar .link-button:hover { background: #f1f4ee; text-decoration: none; }
+  .sidebar .refresh-icon { width: 14px; text-align: center; }
+  /* The format/open play choice screen sits beside the sidebar instead of under a top bar. */
+  .choosing-mode .topbar.sidebar { position: fixed; }
+  body:has(.sidebar) .mode-picker { left: var(--sidebar-w); }
+  body:has(.sidebar) .mode-picker-inner { padding-top: 8vh; }
+}
+/* Portrait tablets: a slimmer sidebar leaves more room for the board. */
+@media (min-width: 700px) and (max-width: 1023px) {
+  :root { --sidebar-w: 206px; }
+  .topbar.sidebar { padding-left: 12px; padding-right: 12px; }
+  .sidebar .topnav a { gap: 11px; padding: 10px 12px; font-size: 15px; }
+}
+
+/* Touch screens (tablets): everything on the page a little larger and easier to read and tap. */
+@media (pointer: coarse) and (min-width: 700px) {
+  .page-content, .mode-picker-inner, dialog { zoom: 1.15; }
 }

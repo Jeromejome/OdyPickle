@@ -23,7 +23,7 @@
   }
 
   async function isPlatformAdmin() {
-    const { data, error } = await db.rpc("is_platform_admin");
+    const { data, error } = await db.rpc("pickle_is_platform_admin");
     if (error) throw error;
     return data === true;
   }

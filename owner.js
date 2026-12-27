@@ -306,7 +306,7 @@ async function uploadClubLogo(clubId, file) {
   const { data } = db.storage.from(LOGO_BUCKET).getPublicUrl(path);
   // ?v= makes browsers show the new logo straight away instead of a cached old one.
   const url = `${data.publicUrl}?v=${Date.now()}`;
-  const { error: saveError } = await db.from("clubs").update({ logo_url: url }).eq("id", clubId);
+  const { error: saveError } = await db.from("pickle_clubs").update({ logo_url: url }).eq("id", clubId);
   if (saveError) throw saveError;
   return url;
 }
@@ -314,7 +314,7 @@ async function uploadClubLogo(clubId, file) {
 async function removeClubLogo(clubId) {
   const { error } = await db.storage.from(LOGO_BUCKET).remove([`${clubId}/logo.png`]);
   if (error) throw error;
-  const { error: saveError } = await db.from("clubs").update({ logo_url: null }).eq("id", clubId);
+  const { error: saveError } = await db.from("pickle_clubs").update({ logo_url: null }).eq("id", clubId);
   if (saveError) throw saveError;
 }
 
@@ -322,9 +322,9 @@ async function removeClubLogo(clubId) {
 
 async function loadClubs() {
   const { data, error } = await db
-    .from("clubs")
+    .from("pickle_clubs")
     // "*" so newer columns (like logo_url) come through, and older databases still work.
-    .select("*, club_members(id, email, user_id), club_state(updated_at, players:data->players)")
+    .select("*, club_members:pickle_club_members(id, email, user_id), club_state:pickle_club_state(updated_at, players:data->players)")
     .order("created_at", { ascending: false });
   if (error) throw error;
   clubs = data;
@@ -434,7 +434,7 @@ els.addForm.addEventListener("submit", async (event) => {
   submit.disabled = true;
   try {
     const { data: club, error } = await db
-      .from("clubs")
+      .from("pickle_clubs")
       .insert({ name, status: els.newStatus.value, access_until: els.newUntil.value || null })
       .select("id")
       .single();
@@ -602,7 +602,7 @@ els.dialogForm.addEventListener("submit", async (event) => {
   els.saveClub.disabled = true;
   try {
     const { error } = await db
-      .from("clubs")
+      .from("pickle_clubs")
       .update({
         name,
         status: els.editStatus.value,
@@ -689,7 +689,7 @@ els.adminList.addEventListener("click", async (event) => {
     danger: true
   });
   if (!ok) return;
-  const { error } = await db.from("club_members").delete().eq("id", member.id);
+  const { error } = await db.from("pickle_club_members").delete().eq("id", member.id);
   if (error) return setDialogFeedback(error.message, true);
   await reload();
   renderAdmins();
@@ -708,7 +708,7 @@ els.deleteClub.addEventListener("click", async () => {
     input: { label: `Type “${club.name}” to confirm`, placeholder: club.name, match: club.name }
   });
   if (typed === null) return;
-  const { error } = await db.from("clubs").delete().eq("id", club.id);
+  const { error } = await db.from("pickle_clubs").delete().eq("id", club.id);
   if (error) return setDialogFeedback(error.message, true);
   els.dialog.close();
   await reload();

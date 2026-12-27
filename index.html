@@ -12,19 +12,44 @@
     <script src="session.js" defer></script>
     <script src="app.js" defer></script>
     <script src="tournament.js" defer></script>
+    <script src="poster.js" defer></script>
   </head>
   <body class="choosing-mode">
+    <script>try { if (localStorage.getItem("odyzpickle.sidebarHidden") === "1") document.body.classList.add("sidebar-hidden"); } catch (error) {}</script>
     <div class="app-shell">
-      <header class="topbar">
-        <a class="brand" href="#board" aria-label="OdyZPickle home">
-          <span class="wordmark" aria-hidden="true">Ody<span class="wordmark-z">Z</span>Pickle</span>
-        </a>
+      <button class="sidebar-show" id="sidebar-show" type="button" aria-label="Show menu" title="Show menu" aria-controls="sidebar">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h16"/></svg>
+      </button>
+      <header class="topbar sidebar" id="sidebar">
+        <div class="sidebar-head">
+          <a class="brand" href="#board" aria-label="OdyZPickle home">
+            <span class="wordmark" aria-hidden="true">Ody<span class="wordmark-z">Z</span>Pickle</span>
+          </a>
+          <button class="sidebar-hide" id="sidebar-hide" type="button" aria-label="Hide menu" title="Hide menu" aria-controls="sidebar">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16M15.5 9.5 13 12l2.5 2.5"/></svg>
+          </button>
+        </div>
         <nav class="topnav" aria-label="Club pages">
-          <a href="#board" data-view="board" aria-current="page">Board</a>
-          <a href="#history" data-view="history">Game History</a>
-          <a href="#members" data-view="members">Members</a>
-          <a href="#payments" data-view="payments">Payments</a>
-          <a href="#tournaments" data-view="tournaments">Tournaments</a>
+          <a href="#board" data-view="board" aria-current="page">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            <span>Board</span>
+          </a>
+          <a href="#history" data-view="history">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            <span>Game History</span>
+          </a>
+          <a href="#members" data-view="members">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.8c2 .7 3.2 2.4 3.5 5.2"/></svg>
+            <span>Members</span>
+          </a>
+          <a href="#payments" data-view="payments">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="5.5" width="19" height="13" rx="2"/><path d="M2.5 10h19M6.5 14.5h4"/></svg>
+            <span>Payments</span>
+          </a>
+          <a href="#tournaments" data-view="tournaments">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v5a5 5 0 0 1-10 0V4Z"/><path d="M7 6H4v1.5A3.5 3.5 0 0 0 7.5 11M17 6h3v1.5a3.5 3.5 0 0 1-3.5 3.5M12 14v3M8.5 20.5h7M9.5 17h5v3.5h-5z"/></svg>
+            <span>Tournaments</span>
+          </a>
         </nav>
         <div class="topbar-meta">
           <span class="save-indicator" id="save-indicator"><span class="save-dot"></span> Saved on this device</span>
@@ -217,6 +242,14 @@
 
         <!-- Game History: results grouped by open play date. -->
         <section id="history-view" class="view" aria-label="Game history" hidden>
+          <div class="history-tabs" role="tablist" aria-label="Game history">
+            <button class="history-tab selected" type="button" role="tab" id="history-tab-open" data-history-tab="open" aria-selected="true" aria-controls="history-open">
+              Open Play <span class="history-tab-count" id="history-tab-open-count"></span>
+            </button>
+            <button class="history-tab" type="button" role="tab" id="history-tab-tournaments" data-history-tab="tournaments" aria-selected="false" aria-controls="history-tournaments">
+              Tournaments <span class="history-tab-count" id="history-tab-tournaments-count"></span>
+            </button>
+          </div>
           <div class="panel date-filter" role="group" aria-label="Filter games by date">
             <span class="date-filter-label">Dates</span>
             <label class="date-field"><span class="sr-only">From</span><input id="history-from" class="field-input" type="date" aria-label="From date"></label>
@@ -229,11 +262,20 @@
               <button class="filter-chip" type="button" data-date-preset="month">This month</button>
             </div>
           </div>
-          <div class="view-toolbar">
-            <div class="history-summary" id="history-summary"></div>
+          <div id="history-open" role="tabpanel" aria-labelledby="history-tab-open">
+            <div class="view-toolbar">
+              <div class="history-summary" id="history-summary"></div>
+            </div>
+            <div id="history-days" class="history-days"></div>
+            <div id="history-days-empty" class="panel empty-panel" hidden>No games recorded yet. Results show up here once courts start playing.</div>
           </div>
-          <div id="history-days" class="history-days"></div>
-          <div id="history-days-empty" class="panel empty-panel" hidden>No games recorded yet. Results show up here once courts start playing.</div>
+          <div id="history-tournaments" role="tabpanel" aria-labelledby="history-tab-tournaments" hidden>
+            <div class="view-toolbar">
+              <div class="history-summary" id="history-t-summary"></div>
+            </div>
+            <div id="history-t-list" class="history-days"></div>
+            <div id="history-t-empty" class="panel empty-panel" hidden>No finished tournaments yet. A tournament shows up here once it’s finished.</div>
+          </div>
         </section>
 
         <!-- Members: everyone on the club roster with their records. -->
@@ -590,7 +632,7 @@
             <div id="team-b-inputs" class="slot-list"></div>
           </fieldset>
         </div>
-        <p class="pick-hint">Start typing to pick from your roster. To use someone new, add them to the roster first.</p>
+        <p class="pick-hint">Pick from the players on today’s roster. To use someone new, add them to the roster first.</p>
 
         <p id="match-dialog-feedback" class="form-feedback" aria-live="polite"></p>
 
@@ -601,6 +643,45 @@
       </form>
     </dialog>
     <datalist id="court-options"></datalist>
+
+    <dialog id="poster-dialog" class="club-dialog poster-dialog" aria-labelledby="poster-dialog-title">
+      <div class="dialog-body">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow" id="poster-eyebrow">OPEN PLAY</p>
+            <h2 id="poster-dialog-title">Winners posters</h2>
+          </div>
+          <button class="dialog-close" type="button" id="poster-close" aria-label="Close">×</button>
+        </div>
+        <div class="poster-kinds">
+          <div class="poster-group" role="group" aria-labelledby="poster-group-results">
+            <span class="poster-group-label" id="poster-group-results">Results</span>
+            <div class="poster-seg">
+              <button class="poster-kind selected" type="button" data-poster-kind="top3" aria-pressed="true">🏆 Top 3</button>
+              <button class="poster-kind" type="button" data-poster-kind="full" aria-pressed="false">📋 Full results</button>
+            </div>
+          </div>
+          <div class="poster-group" role="group" aria-labelledby="poster-group-medalists">
+            <span class="poster-group-label" id="poster-group-medalists">Medalists</span>
+            <div class="poster-seg">
+              <button class="poster-kind" type="button" data-poster-kind="gold" aria-pressed="false">🥇 Gold</button>
+              <button class="poster-kind" type="button" data-poster-kind="silver" aria-pressed="false">🥈 Silver</button>
+              <button class="poster-kind" type="button" data-poster-kind="bronze" aria-pressed="false">🥉 Bronze</button>
+            </div>
+          </div>
+        </div>
+        <div class="poster-frame">
+          <img id="poster-image" class="poster-image" alt="">
+        </div>
+        <div class="dialog-footer">
+          <span class="poster-note" id="poster-note">Gold, Silver and Bronze, with their records.</span>
+          <div class="dialog-footer-actions">
+            <button class="button button-secondary" type="button" id="poster-share" hidden>Share</button>
+            <button class="button button-primary" type="button" id="poster-download">Download image</button>
+          </div>
+        </div>
+      </div>
+    </dialog>
 
     <dialog id="tournament-dialog" class="club-dialog" aria-labelledby="tournament-dialog-title">
       <form id="tournament-form" class="dialog-body" novalidate>

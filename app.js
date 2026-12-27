@@ -225,11 +225,11 @@ async function pushRemote() {
   setSyncStatus("syncing");
   const batch = pendingEvents.slice();
   try {
-    const { error } = await db.rpc("save_club_state", { target: club.id, new_data: state, events: batch });
+    const { error } = await db.rpc("pickle_save_club_state", { target: club.id, new_data: state, events: batch });
     if (error && error.code === "PGRST202") {
       // 05_game_log.sql hasn't been run yet: keep saving the board without a log.
       logMissing = true;
-      const fallback = await db.from("club_state").upsert({ club_id: club.id, data: state });
+      const fallback = await db.from("pickle_club_state").upsert({ club_id: club.id, data: state });
       if (fallback.error) throw fallback.error;
     } else if (error) {
       throw error;
@@ -256,7 +256,7 @@ async function pushRemote() {
 async function pullRemote() {
   if (!db || !club) return;
   try {
-    const { data, error } = await db.from("club_state").select("data").eq("club_id", club.id).maybeSingle();
+    const { data, error } = await db.from("pickle_club_state").select("data").eq("club_id", club.id).maybeSingle();
     if (error) throw error;
     remoteReady = true;
     if (data && isValidState(data.data)) {
@@ -334,13 +334,13 @@ async function boot() {
   elements.refreshData.addEventListener("click", refreshFromCloud);
 
   try {
-    await db.rpc("claim_memberships");
+    await db.rpc("pickle_claim_memberships");
     const isAdmin = await window.Ody.isPlatformAdmin();
     const requested = new URLSearchParams(location.search).get("club");
     let clubId = requested;
     if (!clubId) {
       const { data: memberships, error } = await db
-        .from("club_members").select("club_id").eq("user_id", user.id).order("created_at").limit(1);
+        .from("pickle_club_members").select("club_id").eq("user_id", user.id).order("created_at").limit(1);
       if (error) throw error;
       if (!memberships.length) {
         location.replace(isAdmin ? "owner.html" : "login.html");
@@ -351,7 +351,7 @@ async function boot() {
 
     const { data, error } = await db
       // "*" so newer columns (like logo_url) come through, and older databases still work.
-      .from("clubs").select("*").eq("id", clubId).maybeSingle();
+      .from("pickle_clubs").select("*").eq("id", clubId).maybeSingle();
     if (error) throw error;
     if (!data) {
       accessNotice = "That club doesn’t exist, or your account doesn’t have access to it.";
@@ -1214,7 +1214,7 @@ function renderHistory() {
 
 const VIEWS = {
   board: { title: "Club dashboard", subtitle: "Get your crew together. We’ll take care of the matchups." },
-  history: { title: "Game history", subtitle: "Every open play day, court by court." },
+  history: { title: "Game history", subtitle: "Every finished open play and tournament." },
   members: { title: "Members", subtitle: "Your club’s registered members. Open play walk-ins are listed under Guests." },
   payments: { title: "Payments", subtitle: "Who paid, how they paid, and who still owes — across every open play." },
   tournaments: { title: "Tournaments", subtitle: "Singles, doubles and mixed brackets — play it out to a champion." }
@@ -1401,33 +1401,48 @@ function courtColumns(blockGames) {
 }
 
 // Player standings for a set of games: most wins, then better win rate, then fewer losses.
-// Players with the same record share a rank.
-function standingsCard(blockGames) {
+// Players with the same record are split by head-to-head (games won against each other, minus
+// games lost to each other), then by name — so every place is unique and exactly one player
+// each gets Gold, Silver and Bronze.
+function standingsRows(blockGames) {
   const table = new Map();
+  const beat = new Map(); // "winnerId|loserId" → times the winner's side beat the loser's side
   for (const { match } of blockGames) {
     const winners = match.winner === "A" ? match.teamA : match.teamB;
     const losers = match.winner === "A" ? match.teamB : match.teamA;
     const entry = (player) => {
-      if (!table.has(player.id)) table.set(player.id, { name: player.name, wins: 0, losses: 0 });
+      if (!table.has(player.id)) table.set(player.id, { id: player.id, name: player.name, wins: 0, losses: 0 });
       return table.get(player.id);
     };
     winners.forEach((player) => { entry(player).wins += 1; });
     losers.forEach((player) => { entry(player).losses += 1; });
+    winners.forEach((winner) => losers.forEach((loser) => {
+      const key = `${winner.id}|${loser.id}`;
+      beat.set(key, (beat.get(key) || 0) + 1);
+    }));
   }
-  const rows = [...table.values()].sort((a, b) => compareRecords(a, b) || a.name.localeCompare(b.name));
-  let rank = 0;
-  let previous = null;
-  const medals = ["🥇", "🥈", "🥉"];
+  const players = [...table.values()];
+  // Head-to-head against everyone else on exactly the same record.
+  players.forEach((row) => {
+    row.headToHead = players
+      .filter((other) => other !== row && compareRecords(row, other) === 0)
+      .reduce((net, other) => net + (beat.get(`${row.id}|${other.id}`) || 0) - (beat.get(`${other.id}|${row.id}`) || 0), 0);
+  });
+  return players.sort((a, b) => compareRecords(a, b) || b.headToHead - a.headToHead || a.name.localeCompare(b.name));
+}
+
+function standingsCard(blockGames) {
+  const rows = standingsRows(blockGames);
+  const medals = [["🥇", "Gold"], ["🥈", "Silver"], ["🥉", "Bronze"]];
   const body = rows.map((row, index) => {
-    if (!previous || compareRecords(previous, row) !== 0) rank = index + 1;
-    previous = row;
+    const rank = index + 1;
     const games = row.wins + row.losses;
     const rate = games ? Math.round((row.wins / games) * 100) : 0;
-    // Medals for the top three — but only for players who actually won a game.
-    const medal = rank <= 3 && row.wins > 0;
-    return `<li class="standings-line${medal ? " top" : ""}">
+    // Gold, Silver and Bronze for the top three — but only for players who actually won a game.
+    const medal = rank <= 3 && row.wins > 0 ? medals[rank - 1] : null;
+    return `<li class="standings-line${medal ? ` top medal-${medal[1].toLowerCase()}` : ""}">
       <span class="standings-rank">${rank}</span>
-      <span class="standings-name">${medal ? `<span class="medal" aria-hidden="true">${medals[rank - 1]}</span>` : ""}${escapeHtml(row.name)}</span>
+      <span class="standings-name">${medal ? `<span class="medal" aria-hidden="true">${medal[0]}</span>` : ""}<span class="standings-player">${escapeHtml(row.name)}</span>${medal ? `<span class="medal-tag">${medal[1]}</span>` : ""}</span>
       <span class="standings-num"><b>${row.wins}</b>–${row.losses}</span>
       <span class="standings-num">${rate}%</span>
       <span class="standings-num">${games}</span>
@@ -1499,6 +1514,39 @@ function blockHeading(block) {
   return { time: `${label(from)} – ${label(to)}`, detail: "Games this hour" };
 }
 
+// The open plays on the Game History page, by "day|block" key, for the Winners poster (poster.js).
+const posterBlocks = new Map();
+
+// Game History tabs: Open Play (this file) and Tournaments (tournament.js). The date filter applies to both.
+let historyTab = "open";
+const historyTabs = {
+  buttons: document.querySelectorAll("[data-history-tab]"),
+  panels: { open: document.querySelector("#history-open"), tournaments: document.querySelector("#history-tournaments") },
+  counts: { open: document.querySelector("#history-tab-open-count"), tournaments: document.querySelector("#history-tab-tournaments-count") }
+};
+
+function showHistoryTab(tab) {
+  historyTab = tab;
+  historyTabs.buttons.forEach((button) => {
+    const active = button.dataset.historyTab === tab;
+    button.classList.toggle("selected", active);
+    button.setAttribute("aria-selected", String(active));
+    button.tabIndex = active ? 0 : -1;
+  });
+  Object.entries(historyTabs.panels).forEach(([name, panel]) => { panel.hidden = name !== tab; });
+}
+
+historyTabs.buttons.forEach((button) => {
+  button.addEventListener("click", () => showHistoryTab(button.dataset.historyTab));
+  // Arrow keys move between the two tabs.
+  button.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const other = [...historyTabs.buttons].find((item) => item !== button);
+    other.focus();
+    showHistoryTab(other.dataset.historyTab);
+  });
+});
+
 function renderGameHistory() {
   elements.historyFrom.value = historyRange.from;
   elements.historyTo.value = historyRange.to;
@@ -1508,7 +1556,10 @@ function renderGameHistory() {
     chip.classList.toggle("selected", active);
     chip.setAttribute("aria-pressed", String(active));
   });
-  const allGames = playedMatches();
+  // Only finished open plays go into history: the one still running joins once it's finished.
+  const liveId = state.session && state.session.id;
+  const liveGames = liveId ? playedMatches().filter((game) => game.round.sessionId === liveId).length : 0;
+  const allGames = playedMatches().filter((game) => !liveId || game.round.sessionId !== liveId);
   const games = allGames.filter((game) => inHistoryRange(game.day));
   const days = new Map();
   for (const game of games) {
@@ -1519,15 +1570,19 @@ function renderGameHistory() {
   const ordered = [...days.keys()].sort((a, b) => (a === "undated" ? 1 : b === "undated" ? -1 : b.localeCompare(a)));
   const dated = ordered.filter((key) => key !== "undated").length;
   const rangeLabel = historyRangeLabel();
+  const liveNote = liveGames
+    ? `The open play in progress (${liveGames} ${liveGames === 1 ? "game" : "games"} so far) is added here when you finish it.`
+    : "";
   elements.historySummary.textContent = games.length
-    ? `${games.length} ${games.length === 1 ? "game" : "games"}${dated ? ` across ${dated} open play ${dated === 1 ? "day" : "days"}` : ""}${rangeLabel ? ` · ${rangeLabel}` : ""}`
+    ? `${games.length} ${games.length === 1 ? "game" : "games"}${dated ? ` across ${dated} open play ${dated === 1 ? "day" : "days"}` : ""}${rangeLabel ? ` · ${rangeLabel}` : ""}${liveNote ? ` · ${liveNote}` : ""}`
     : "";
   elements.historyDaysEmpty.hidden = games.length > 0;
   elements.historyDaysEmpty.textContent = allGames.length && rangeLabel
     ? `No games ${historyRange.from === historyRange.to ? "on" : "for"} ${rangeLabel}. Try another date, or All dates.`
-    : "No games recorded yet. Results show up here once courts start playing.";
+    : liveNote || "No finished open plays yet. Games show up here once an open play is finished.";
   const sessions = [...(Array.isArray(state.sessions) ? state.sessions : []), ...(state.session ? [state.session] : [])];
   const sessionsById = new Map(sessions.filter((item) => item.id).map((item) => [item.id, item]));
+  posterBlocks.clear();
 
   elements.historyDays.innerHTML = ordered.map((key) => {
     const dayGames = days.get(key);
@@ -1552,19 +1607,32 @@ function renderGameHistory() {
         const heading = blockHeading(block);
         const players = new Map();
         block.games.forEach(({ match }) => [...match.teamA, ...match.teamB].forEach((player) => players.set(player.id, player.name)));
+        const posterKey = `${key}|${block.key}`;
+        posterBlocks.set(posterKey, { games: block.games, heading, dayTitle: title, session: block.session });
         return `<section class="history-block">
           <header class="history-block-head">
             <div>
               <h3 class="history-block-time">${escapeHtml(heading.time)}</h3>
               <p class="history-block-detail">${escapeHtml(heading.detail)}</p>
             </div>
-            <span class="history-block-count">${block.games.length} ${block.games.length === 1 ? "game" : "games"} · ${playerCountText(players.size)}</span>
+            <div class="history-block-side">
+              <span class="history-block-count">${block.games.length} ${block.games.length === 1 ? "game" : "games"} · ${playerCountText(players.size)}</span>
+              <button class="button button-dark poster-button" type="button" data-poster="${escapeHtml(posterKey)}">🏆 Winners poster</button>
+            </div>
           </header>
           <div class="history-list">${standingsCard(block.games)}${courtColumns(block.games)}</div>
         </section>`;
       }).join("")}
     </article>`;
   }).join("");
+
+  // Tab counts (within the date range), then the Tournaments tab (tournament.js loads after this file).
+  const openPlays = new Set(games.map((game) => `${game.day}|${game.round.sessionId || ""}`)).size;
+  historyTabs.counts.open.textContent = openPlays ? String(openPlays) : "";
+  if (typeof renderTournamentHistoryTab === "function") {
+    const count = renderTournamentHistoryTab();
+    historyTabs.counts.tournaments.textContent = count ? String(count) : "";
+  }
 }
 
 // "members" = the club's registered members (added on the Members page); "guests" = everyone who
@@ -1924,7 +1992,7 @@ async function loadLog() {
     return true;
   }
   const { data, error } = await db
-    .from("club_events")
+    .from("pickle_club_events")
     .select("id, created_at, actor_email, kind, summary")
     .eq("club_id", club.id)
     .gte("created_at", since)
@@ -2770,27 +2838,28 @@ function openMatchDialog({ court, matchId } = {}) {
   setMatchDialogFeedback("");
   elements.matchDialog.showModal();
   const firstEmpty = [...elements.matchDialog.querySelectorAll(".slot-input")].find((input) => !input.value);
-  (firstEmpty || elements.teamAInputs.querySelector("input")).focus();
+  (firstEmpty || elements.teamAInputs.querySelector(".slot-input")).focus();
 }
 
-// Draws the player boxes for a game type (1 or 2 per team), keeping any names already typed.
+// The names currently picked in a team's dropdowns.
+function readSlots(container) {
+  return [...container.querySelectorAll(".slot-input")].map((select) => select.value.trim());
+}
+
+// Draws the player dropdowns for a game type (1 or 2 per team), keeping any players already picked.
 function buildPlayerSlots(format, namesA, namesB) {
   const teamSize = FORMATS[format].teamSize;
   elements.matchDialog.dataset.format = format;
   elements.matchDialogFormat.textContent = `${FORMATS[format].label} · ${teamSize} v ${teamSize}`;
-  const slot = (side, index, value) => {
-    const listId = `suggest-${side}-${index}`;
-    return `<div class="slot-wrap">
-      <input class="field-input slot-input" type="text" maxlength="40" autocomplete="off" spellcheck="false"
-        role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${listId}"
-        data-side="${side}" placeholder="${teamSize === 1 ? "Player" : `Player ${index + 1}`}"
-        aria-label="Team ${side} player ${index + 1}" value="${escapeHtml(value || "")}">
-      <ul class="suggest-list" id="${listId}" role="listbox" hidden></ul>
+  const slot = (side, index, value) => `<div class="slot-wrap">
+      <select class="field-input slot-input" data-side="${side}" data-value="${escapeHtml(value || "")}"
+        data-placeholder="${teamSize === 1 ? "Player" : `Player ${index + 1}`}"
+        aria-label="Team ${side} player ${index + 1}"></select>
     </div>`;
-  };
   const fill = (side, names) => Array.from({ length: teamSize }, (_, index) => slot(side, index, names[index] || "")).join("");
   elements.teamAInputs.innerHTML = fill("A", namesA);
   elements.teamBInputs.innerHTML = fill("B", namesB);
+  refreshPlayerOptions();
 }
 
 // Changing the court in a new match switches to that court's game type.
@@ -2798,8 +2867,7 @@ function syncDialogToCourt() {
   if (editingMatchId) return;
   const format = courtFormat(elements.matchCourt.value.trim());
   if (format === elements.matchDialog.dataset.format) return;
-  const read = (container) => [...container.querySelectorAll("input")].map((input) => input.value.trim());
-  buildPlayerSlots(format, read(elements.teamAInputs), read(elements.teamBInputs));
+  buildPlayerSlots(format, readSlots(elements.teamAInputs), readSlots(elements.teamBInputs));
 }
 
 // ---- player suggestions in the Pick players dialog
@@ -2809,28 +2877,51 @@ function pickableRoster() {
   return state.session || activeRound() ? todaysRoster() : state.players.filter(isTimedIn);
 }
 
-// Today's roster players matching what's typed (all of them when the box is empty): names that
-// start with it first, then names containing it. Leaves out anyone already in another box or
-// playing on another court. Timed-out roster players stay listed (highlighted, not selectable).
-function slotSuggestions(input) {
-  const query = input.value.trim().toLocaleLowerCase();
+// Fills every player dropdown with today's roster: players free to play first (A–Z), then
+// timed-out players (shown but can't be picked). Anyone playing on another court is left out, and
+// anyone picked in another dropdown is greyed out. Keeps each dropdown's current pick.
+function refreshPlayerOptions() {
+  const selects = [...elements.matchDialog.querySelectorAll(".slot-input")];
+  selects.forEach((select) => {
+    if (select.dataset.value !== undefined) {
+      select.dataset.current = select.dataset.value;
+      delete select.dataset.value;
+    } else {
+      select.dataset.current = select.value;
+    }
+  });
   const busy = busyPlayerIds(editingMatchId);
-  const taken = new Set([...elements.matchDialog.querySelectorAll(".slot-input")]
-    .filter((other) => other !== input)
-    .map((other) => other.value.trim().toLocaleLowerCase())
-    .filter(Boolean));
-  return pickableRoster()
-    .filter((player) => {
-      const name = player.name.toLocaleLowerCase();
-      return (!query || name.includes(query)) && !busy.has(player.id) && !taken.has(name);
-    })
-    .sort((a, b) => {
-      if (isTimedIn(a) !== isTimedIn(b)) return isTimedIn(a) ? -1 : 1;
-      const aStarts = a.name.toLocaleLowerCase().startsWith(query);
-      const bStarts = b.name.toLocaleLowerCase().startsWith(query);
-      return aStarts === bStarts ? a.name.localeCompare(b.name) : aStarts ? -1 : 1;
-    })
-    .slice(0, query ? 8 : 30);
+  const players = pickableRoster()
+    .filter((player) => !busy.has(player.id))
+    .sort((a, b) => (isTimedIn(a) === isTimedIn(b) ? a.name.localeCompare(b.name) : isTimedIn(a) ? -1 : 1));
+  const free = players.filter(isTimedIn);
+
+  selects.forEach((select) => {
+    const current = select.dataset.current;
+    const takenElsewhere = new Set(selects
+      .filter((other) => other !== select)
+      .map((other) => other.dataset.current.toLocaleLowerCase())
+      .filter(Boolean));
+    const option = (value, label, disabled) =>
+      `<option value="${escapeHtml(value)}"${disabled ? " disabled" : ""}>${escapeHtml(label)}</option>`;
+    const placeholder = free.length
+      ? `Pick ${select.dataset.placeholder.toLocaleLowerCase()}`
+      : "No one free on today’s roster";
+    let html = option("", placeholder, false);
+    html += players.map((player) => {
+      if (!isTimedIn(player)) return option(player.name, `${player.name} (timed out)`, true);
+      const taken = takenElsewhere.has(player.name.toLocaleLowerCase());
+      return option(player.name, taken ? `${player.name} (picked)` : player.name, taken);
+    }).join("");
+    // A player already in this match who is no longer on the roster stays visible, so it's clear why saving fails.
+    if (current && !players.some((player) => player.name.toLocaleLowerCase() === current.toLocaleLowerCase())) {
+      html += option(current, `${current} (not on today’s roster)`, false);
+    }
+    select.innerHTML = html;
+    const match = [...select.options].find((item) => item.value.toLocaleLowerCase() === current.toLocaleLowerCase());
+    select.value = match ? match.value : "";
+    select.classList.toggle("slot-empty", !select.value);
+  });
 }
 
 function highlightMatch(name, query) {
@@ -2838,81 +2929,6 @@ function highlightMatch(name, query) {
   const start = name.toLocaleLowerCase().indexOf(query);
   if (start < 0) return escapeHtml(name);
   return `${escapeHtml(name.slice(0, start))}<b>${escapeHtml(name.slice(start, start + query.length))}</b>${escapeHtml(name.slice(start + query.length))}`;
-}
-
-function suggestListFor(input) {
-  return input.parentElement.querySelector(".suggest-list");
-}
-
-function hideSuggestions(input) {
-  const list = suggestListFor(input);
-  if (!list) return;
-  list.hidden = true;
-  list.innerHTML = "";
-  input.setAttribute("aria-expanded", "false");
-  input.removeAttribute("aria-activedescendant");
-}
-
-// Shows on focus too (with an empty box it lists everyone free on today's roster).
-function showSuggestions(input) {
-  const list = suggestListFor(input);
-  const query = input.value.trim().toLocaleLowerCase();
-  const players = slotSuggestions(input);
-  if (!query && !players.length) {
-    list.innerHTML = '<li class="suggest-empty">No one free on today’s roster. Add players on the Player roster first.</li>';
-    list.hidden = false;
-    input.setAttribute("aria-expanded", "true");
-    return;
-  }
-  // Already typed a full (timed-in) name exactly: nothing more to suggest.
-  if (players.length === 1 && isTimedIn(players[0]) && players[0].name.toLocaleLowerCase() === query) return hideSuggestions(input);
-  // Timed-out players are shown highlighted but aren't options: they use a different class,
-  // so clicks, arrow keys and Enter (which look for .suggest-item) skip them.
-  let firstOption = -1;
-  list.innerHTML = players.length
-    ? players.map((player, index) => {
-      if (!isTimedIn(player)) {
-        return `<li class="suggest-away" aria-disabled="true" title="Timed out — time them in on the roster to pick them">
-          <span class="player-avatar">${escapeHtml(initials(player.name))}</span>
-          <span>${highlightMatch(player.name, query)}</span>
-          <span class="away-tag">Timed out</span>
-        </li>`;
-      }
-      if (firstOption < 0) firstOption = index;
-      const active = index === firstOption;
-      return `<li class="suggest-item${active ? " active" : ""}" role="option"
-        id="${list.id}-${index}" aria-selected="${active}" data-name="${escapeHtml(player.name)}">
-        <span class="player-avatar">${escapeHtml(initials(player.name))}</span>
-        <span>${highlightMatch(player.name, query)}</span>
-      </li>`;
-    }).join("")
-    : `<li class="suggest-empty">No one called “${escapeHtml(input.value.trim())}” is on today’s roster.</li>`;
-  list.hidden = false;
-  input.setAttribute("aria-expanded", "true");
-  if (firstOption >= 0) input.setAttribute("aria-activedescendant", `${list.id}-${firstOption}`);
-  else input.removeAttribute("aria-activedescendant");
-}
-
-function moveSuggestion(input, step) {
-  const items = [...suggestListFor(input).querySelectorAll(".suggest-item")];
-  if (!items.length) return;
-  const current = items.findIndex((item) => item.classList.contains("active"));
-  const next = (current + step + items.length) % items.length;
-  items.forEach((item, index) => {
-    item.classList.toggle("active", index === next);
-    item.setAttribute("aria-selected", String(index === next));
-  });
-  input.setAttribute("aria-activedescendant", items[next].id);
-  items[next].scrollIntoView({ block: "nearest" });
-}
-
-function chooseSuggestion(input, name) {
-  input.value = name;
-  hideSuggestions(input);
-  setMatchDialogFeedback("");
-  // Jump to the next empty box so a whole match can be typed quickly.
-  const next = [...elements.matchDialog.querySelectorAll(".slot-input")].find((other) => !other.value.trim());
-  if (next) next.focus();
 }
 
 function setMatchDialogFeedback(message, isError = true) {
@@ -2929,10 +2945,9 @@ function saveHandPickedMatch() {
     return;
   }
   const format = elements.matchDialog.dataset.format;
-  const read = (container) => [...container.querySelectorAll("input")].map((input) => input.value.trim());
-  const namesA = read(elements.teamAInputs);
-  const namesB = read(elements.teamBInputs);
-  if ([...namesA, ...namesB].some((name) => !name)) return setMatchDialogFeedback("Fill in every spot.");
+  const namesA = readSlots(elements.teamAInputs);
+  const namesB = readSlots(elements.teamBInputs);
+  if ([...namesA, ...namesB].some((name) => !name)) return setMatchDialogFeedback("Pick a player for every spot.");
 
   const lowered = [...namesA, ...namesB].map((name) => name.toLocaleLowerCase());
   if (new Set(lowered).size !== lowered.length) return setMatchDialogFeedback("Each player can only be in one spot.");
@@ -3342,53 +3357,14 @@ elements.matchDialogForm.addEventListener("submit", (event) => {
 
 elements.matchCourt.addEventListener("input", syncDialogToCourt);
 
-// Player suggestions: open from the first letter typed.
-elements.matchDialog.addEventListener("input", (event) => {
-  if (event.target.classList.contains("slot-input")) showSuggestions(event.target);
-});
-
-elements.matchDialog.addEventListener("keydown", (event) => {
-  const input = event.target;
-  if (!input.classList || !input.classList.contains("slot-input")) return;
-  const list = suggestListFor(input);
-  const open = list && !list.hidden;
-  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-    event.preventDefault();
-    if (!open) showSuggestions(input);
-    else moveSuggestion(input, event.key === "ArrowDown" ? 1 : -1);
-  } else if (event.key === "Enter" && open) {
-    const active = list.querySelector(".suggest-item.active");
-    if (active) {
-      event.preventDefault();
-      chooseSuggestion(input, active.dataset.name);
-    }
-  } else if (event.key === "Escape" && open) {
-    // Close the suggestions, not the whole dialog.
-    event.preventDefault();
-    hideSuggestions(input);
-  }
-});
-
-// mousedown (not click) so the choice lands before the box loses focus.
-elements.matchDialog.addEventListener("mousedown", (event) => {
-  // Clicking a timed-out name does nothing (and keeps the list open).
-  if (event.target.closest(".suggest-away")) {
-    event.preventDefault();
-    return;
-  }
-  const item = event.target.closest(".suggest-item");
-  if (!item) return;
-  event.preventDefault();
-  chooseSuggestion(item.closest(".slot-wrap").querySelector(".slot-input"), item.dataset.name);
-});
-
-// Clicking into a player box lists today's roster straight away.
-elements.matchDialog.addEventListener("focusin", (event) => {
-  if (event.target.classList && event.target.classList.contains("slot-input")) showSuggestions(event.target);
-});
-
-elements.matchDialog.addEventListener("focusout", (event) => {
-  if (event.target.classList && event.target.classList.contains("slot-input")) hideSuggestions(event.target);
+// Picking a player greys them out in the other dropdowns, then moves on to the next empty spot.
+elements.matchDialog.addEventListener("change", (event) => {
+  if (!event.target.classList || !event.target.classList.contains("slot-input")) return;
+  setMatchDialogFeedback("");
+  refreshPlayerOptions();
+  if (!event.target.value) return;
+  const next = [...elements.matchDialog.querySelectorAll(".slot-input")].find((other) => !other.value);
+  if (next) next.focus();
 });
 
 elements.formatButtons.forEach((button) => {
@@ -3699,6 +3675,21 @@ elements.sessionFinish.addEventListener("click", async () => {
   // Straight to setting up the next open play.
   showModePicker();
 });
+
+// Sidebar: hide it for more room, bring it back with the menu button. Remembered on this device
+// (index.html applies the saved choice before the page first draws).
+const SIDEBAR_KEY = "odyzpickle.sidebarHidden";
+function setSidebarHidden(hidden) {
+  document.body.classList.toggle("sidebar-hidden", hidden);
+  try {
+    localStorage.setItem(SIDEBAR_KEY, hidden ? "1" : "0");
+  } catch {
+    // Private browsing etc.: still works, just isn't remembered.
+  }
+  document.querySelector(hidden ? "#sidebar-show" : "#sidebar-hide").focus();
+}
+document.querySelector("#sidebar-hide").addEventListener("click", () => setSidebarHidden(true));
+document.querySelector("#sidebar-show").addEventListener("click", () => setSidebarHidden(false));
 
 showView(viewFromHash());
 boot();
