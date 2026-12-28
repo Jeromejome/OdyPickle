@@ -272,7 +272,7 @@ select e.id,
        e.kind,
        e.summary,
        e.details
-from public.pickle_club_events e
+from public.pickle_club_events e  
 where e.kind like 'tournament%';
 
 -- ---------------------------------------------------------------- access
